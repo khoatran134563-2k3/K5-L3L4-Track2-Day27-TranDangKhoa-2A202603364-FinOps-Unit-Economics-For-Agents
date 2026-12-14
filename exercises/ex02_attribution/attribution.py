@@ -15,7 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # để import common/
 
 import json
-from collections import defaultdict  # noqa: F401  (dùng khi bạn điền TODO)
+from collections import defaultdict
+from math import fsum
 
 from common.paths import data_path
 
@@ -37,8 +38,15 @@ def parse_tags(request_tags: list[str] | None) -> dict[str, str]:
     - Bỏ qua tag không có dấu ":" hoặc có key/value rỗng.
     - Chỉ tách ở dấu ":" ĐẦU TIÊN ("note:a:b" -> {"note": "a:b"}).
     """
-    # TODO 1
-    raise NotImplementedError("TODO 1: parse_tags")
+    tags = {}
+    for tag in request_tags or ():
+        if not isinstance(tag, str):
+            continue
+        key, _, value = tag.partition(":")
+        key, value = key.strip(), value.strip()
+        if key and value:
+            tags[key] = value
+    return tags
 
 
 def missing_required_tags(log: dict) -> list[str]:
@@ -49,8 +57,12 @@ def missing_required_tags(log: dict) -> list[str]:
     - model lấy từ log["model"]
     Giá trị None hoặc chuỗi rỗng coi như thiếu.
     """
-    # TODO 2
-    raise NotImplementedError("TODO 2: missing_required_tags")
+    values = {
+        "user_id": log.get("user"),
+        "feature": parse_tags(log.get("request_tags")).get("feature"),
+        "model": log.get("model"),
+    }
+    return [tag for tag in REQUIRED_TAGS if not values[tag]]
 
 
 def to_focus_row(log: dict) -> dict:
@@ -67,8 +79,21 @@ def to_focus_row(log: dict) -> dict:
     tenant: tag "tenant", nếu không có thì dùng team_id (có thể None).
     env: tag "env", nếu không có thì "unknown".
     """
-    # TODO 3
-    raise NotImplementedError("TODO 3: to_focus_row")
+    tags = parse_tags(log.get("request_tags"))
+    return {
+        "ChargePeriodStart": log["startTime"],
+        "ProviderName": "Anthropic",
+        "ServiceName": log.get("model"),
+        "ConsumedQuantity": log["prompt_tokens"] + log["completion_tokens"],
+        "ConsumedUnit": "Tokens",
+        "BilledCost": float(log["spend"]),
+        "Tags": {
+            "user_id": log.get("user"),
+            "feature": tags.get("feature"),
+            "tenant": tags.get("tenant", log.get("team_id")),
+            "env": tags.get("env", "unknown"),
+        },
+    }
 
 
 def showback_markdown(rows: list[dict], by: str = "tenant", only_prod: bool = True) -> str:
@@ -84,8 +109,20 @@ def showback_markdown(rows: list[dict], by: str = "tenant", only_prod: bool = Tr
         | **Tổng** | **$0.3237** | **100%** |
       (cost 4 chữ số thập phân, share 1 chữ số thập phân)
     """
-    # TODO 4
-    raise NotImplementedError("TODO 4: showback_markdown")
+    groups = defaultdict(list)
+    for row in rows:
+        tags = row["Tags"]
+        if not only_prod or tags.get("env") == "prod":
+            groups[tags.get(by) or UNTAGGED].append(row["BilledCost"])
+    costs = [(group, fsum(amounts)) for group, amounts in groups.items()]
+    total = fsum(amount for amounts in groups.values() for amount in amounts)
+    lines = [f"| {by} | Cost (USD) | Share |", "|---|---:|---:|"]
+    for group, cost in sorted(costs, key=lambda item: -item[1]):
+        share = cost / total if total else 0.0
+        label = group.replace("|", r"\|").replace("\n", " ").replace("\r", " ")
+        lines.append(f"| {label} | ${cost:.4f} | {share:.1%} |")
+    lines.append(f"| **Tổng** | **${total:.4f}** | **100%** |")
+    return "\n".join(lines)
 
 
 def untagged_share(logs: list[dict], only_prod: bool = True) -> float:
@@ -93,8 +130,13 @@ def untagged_share(logs: list[dict], only_prod: bool = True) -> float:
 
     only_prod=True: chỉ xét log có tag env:prod. Không có spend -> 0.0.
     """
-    # TODO 5
-    raise NotImplementedError("TODO 5: untagged_share")
+    included = [
+        log for log in logs
+        if not only_prod or parse_tags(log.get("request_tags")).get("env") == "prod"
+    ]
+    total = fsum(float(log["spend"]) for log in included)
+    untagged = fsum(float(log["spend"]) for log in included if missing_required_tags(log))
+    return untagged / total if total else 0.0
 
 
 if __name__ == "__main__":

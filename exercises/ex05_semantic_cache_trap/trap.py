@@ -39,8 +39,9 @@ def embed(text: str, dim: int = 512) -> np.ndarray:
 
 
 def cosine(a: np.ndarray, b: np.ndarray) -> float:
-    """ĐÃ CHO SẴN."""
-    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+    """Cosine similarity, with zero similarity for an empty vector."""
+    norm = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(np.clip(np.dot(a, b) / norm, -1.0, 1.0)) if norm else 0.0
 
 
 def load_pairs(path=None) -> list[dict]:
@@ -52,8 +53,10 @@ def load_pairs(path=None) -> list[dict]:
 
 def score_pairs(pairs, embed_fn=embed):
     """Với mỗi cặp, trả về dict gồm mọi key cũ + "similarity" = cosine(embed(cached), embed(incoming))."""
-    # TODO 1
-    raise NotImplementedError("TODO 1: score_pairs")
+    return [
+        {**pair, "similarity": cosine(embed_fn(pair["cached"]), embed_fn(pair["incoming"]))}
+        for pair in pairs
+    ]
 
 
 def evaluate_threshold(scored, threshold, guard=None):
@@ -64,14 +67,25 @@ def evaluate_threshold(scored, threshold, guard=None):
         threshold, hits, true_hits (hit có same_answer=True), false_hits (hit có same_answer=False),
         hit_rate = hits / số cặp, false_hit_rate = false_hits / hits (0.0 nếu không có hit)
     """
-    # TODO 2
-    raise NotImplementedError("TODO 2: evaluate_threshold")
+    hits = true_hits = 0
+    for pair in scored:
+        if pair["similarity"] >= threshold and (guard is None or guard(pair["cached"], pair["incoming"])):
+            hits += 1
+            true_hits += pair["same_answer"]
+    false_hits = hits - true_hits
+    return {
+        "threshold": threshold,
+        "hits": hits,
+        "true_hits": true_hits,
+        "false_hits": false_hits,
+        "hit_rate": hits / len(scored) if len(scored) else 0.0,
+        "false_hit_rate": false_hits / hits if hits else 0.0,
+    }
 
 
 def sweep(scored, thresholds, guard=None):
     """evaluate_threshold cho từng ngưỡng, giữ nguyên thứ tự."""
-    # TODO 3
-    raise NotImplementedError("TODO 3: sweep")
+    return [evaluate_threshold(scored, threshold, guard) for threshold in thresholds]
 
 
 def extract_entities(text: str) -> frozenset[str]:
@@ -81,14 +95,12 @@ def extract_entities(text: str) -> frozenset[str]:
     Bỏ dấu "#" ở đầu và viết HOA để so sánh. Không có entity -> frozenset().
     Gợi ý regex: r"#?\\w*\\d[\\w-]*"
     """
-    # TODO 4
-    raise NotImplementedError("TODO 4: extract_entities")
+    return frozenset(re.findall(r"[\w-]*\d[\w-]*", text.upper()))
 
 
 def entity_guard(cached: str, incoming: str) -> bool:
     """Chỉ cho phép dùng cache khi hai câu có CÙNG tập entity."""
-    # TODO 5
-    raise NotImplementedError("TODO 5: entity_guard")
+    return extract_entities(cached) == extract_entities(incoming)
 
 
 if __name__ == "__main__":

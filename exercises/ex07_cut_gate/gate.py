@@ -15,8 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # để import 
 
 import argparse
 import json
-import math  # noqa: F401  (dùng khi bạn điền TODO)
-import sys
+import math
+from decimal import Decimal
+from fractions import Fraction
 
 from common.paths import data_path
 
@@ -40,8 +41,13 @@ def percentile(values, p):
 
     values rỗng hoặc p ngoài khoảng (0, 100] -> raise ValueError.
     """
-    # TODO 1
-    raise NotImplementedError("TODO 1: percentile")
+    samples = list(values)
+    if not samples or not math.isfinite(p) or not 0 < p <= 100:
+        raise ValueError("percentile requires data and 0 < p <= 100")
+    if not all(map(math.isfinite, samples)):
+        raise ValueError("percentile requires finite samples")
+    rank = math.ceil(Fraction(str(p)) * len(samples) / 100)
+    return sorted(samples)[rank - 1]
 
 
 def validate_cut(baseline, candidate, slo):
@@ -55,8 +61,27 @@ def validate_cut(baseline, candidate, slo):
 
     passed = True khi reasons rỗng.
     """
-    # TODO 2
-    raise NotImplementedError("TODO 2: validate_cut")
+    reasons = []
+    score = Decimal(str(candidate["eval_score"]))
+    baseline_score = Decimal(str(baseline["eval_score"]))
+    minimum = Decimal(str(slo["min_eval_score"]))
+    allowed_drop = Decimal(str(slo["max_eval_drop"]))
+    if not all(value.is_finite() for value in (score, baseline_score, minimum, allowed_drop)):
+        raise ValueError("gate requires finite evaluation scores and limits")
+    cost, baseline_cost = candidate["cost_per_resolved"], baseline["cost_per_resolved"]
+    if not all(map(math.isfinite, (cost, baseline_cost, slo["p95_latency_ms"], slo["p95_ttft_ms"]))):
+        raise ValueError("gate requires finite costs and latency limits")
+    if score < minimum:
+        reasons.append("eval_below_min")
+    if baseline_score - score > allowed_drop:
+        reasons.append("eval_regression")
+    if percentile(candidate["latency_ms"], 95) > slo["p95_latency_ms"]:
+        reasons.append("latency_p95")
+    if percentile(candidate["ttft_ms"], 95) > slo["p95_ttft_ms"]:
+        reasons.append("ttft_p95")
+    if cost >= baseline_cost:
+        reasons.append("no_savings")
+    return not reasons, reasons
 
 
 def main(argv=None) -> int:
